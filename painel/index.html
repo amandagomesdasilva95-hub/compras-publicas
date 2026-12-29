@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compras públicas do ES | Amanda Gomes</title>
+<meta name="description" content="O que o governo está comprando no Espírito Santo e o que uma empresa fornecedora deve fazer. Dados oficiais, atualizados a cada 6 horas.">
+<link rel="icon" href="marca/icone.svg">
+<link rel="stylesheet" href="marca/painel.css">
+<style>
+.grafs.ins{grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));margin-top:0}
+.ins button{font:inherit;color:inherit;text-align:left;background:#fff;border:1px solid var(--linha);border-radius:8px;padding:14px 16px;cursor:pointer;display:flex;flex-direction:column;min-height:0}
+.ins button:hover{border-color:var(--roxo)}
+.ins small{font-size:13px;color:var(--suave)}
+.ins strong{font-size:27px;line-height:1.2;color:var(--roxo)}
+.ins b{font-size:15.5px;line-height:1.3;margin:4px 0 8px}
+.ins span{font-size:14px;line-height:1.4}
+.ins em{font-style:normal;font-weight:600;color:#c42f65}
+.palco .grafs.ins{grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(0,1fr)}
+.lista{overflow:auto}
+.lista td,.lista th{white-space:nowrap}
+.lista td:first-child{white-space:normal;min-width:150px}
+.lista a{color:var(--roxo)}
+.palco .lista{flex:1;min-height:0}
+.palco .lista table{font-size:13px}
+#acao{margin:-6px 0 12px;font-size:15px}
+#acao b{color:#c42f65}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="pag">
+<header>
+  <div class="marca"><img src="marca/simbolo-fundo-escuro.svg" alt=""><div><h1>Compras públicas do Espírito Santo</h1><p id="contexto">Para empresas que vendem ao governo</p></div></div>
+  <div class="filtros">
+    <label>Categoria<select id="area"><option value="">Todas</option></select></label>
+    <label>Município<select id="mun"><option value="">Todos</option></select></label>
+  </div>
+</header>
+<nav role="tablist" aria-label="Páginas do painel"></nav>
+<main id="conteudo" role="tabpanel">
+  <p id="frase" aria-live="polite">Carregando os dados…</p>
+  <p id="acao" hidden></p>
+  <div class="cartoes"></div>
+  <div class="grafs"></div>
+</main>
+<footer><span id="fonte">Fonte: Portal Nacional de Contratações Públicas (PNCP).</span>
+  <a href="https://github.com/amandagomesdasilva95-hub/compras-publicas">Ver código e regras de cálculo</a> · Amanda Gomes</footer>
+</div>
+<div id="dica"></div>
+<script src="marca/painel.js"></script>
+<script>
+"use strict";
+let D, AGORA, CATS;
+const MIN = 10; // resultados mínimos para mostrar uma mediana
+const reais = v => { if (v == null) return "não informado"; for (const [c, n] of [[1e9, " bi"], [1e6, " mi"], [1e3, " mil"]]) if (v >= c) return "R$ " + num(v / c, c > 1e3 && v / c < 100 ? 1 : 0) + n; return "R$ " + num(v); };
+const soma = ls => ls.reduce((s, l) => s + (l.vl_estimado_brl || 0), 0), dias = n => new Date(AGORA - n * 864e5);
+const mediana = v => { if (!v.length) return 0; const o = v.slice().sort((a, b) => a - b), m = o.length >> 1; return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2; };
+const quando = t => t.slice(8, 10) + "/" + t.slice(5, 7) + ", " + t.slice(11, 13) + "h" + t.slice(14, 16);
+const cortar = (t, n) => t.length > n ? t.slice(0, n - 1).trim() + "…" : t;
+const link = id => { const [c, , f] = id.split("-"), [n, a] = f.split("/"); return `https://pncp.gov.br/app/editais/${c}/${a}/${+n}`; };
+const agrupar = (ls, k) => { const g = new Map(); for (const l of ls) g.has(l[k]) ? g.get(l[k]).push(l) : g.set(l[k], [l]); return [...g]; };
+const maiores = (itens, n = 10) => itens.sort((a, b) => b.v - a.v || a.nome.localeCompare(b.nome)).slice(0, n);
+
+/* ---------- regras: o município vale para tudo; a categoria não corta o gráfico que compara categorias ---------- */
+const aberta = l => !l.st_suspensa && l.fim > AGORA, queda = l => 1 - l.vl_contratado_brl / l.vl_estimado_brl;
+const comResultado = ls => ls.filter(l => l.vl_contratado_brl && l.vl_estimado_brl && l.vl_contratado_brl <= l.vl_estimado_brl);
+const FAIXAS = [["Até R$ 50 mil", 0, 5e4], ["R$ 50 a 200 mil", 5e4, 2e5], ["R$ 200 mil a 1 mi", 2e5, 1e6], ["Acima de R$ 1 mi", 1e6, 1e15]];
+
+function tabela(titulo, colunas, linhas, vazio) {
+  const s = document.createElement("section"); s.className = "graf";
+  s.innerHTML = `<h2>${titulo}</h2><div class="lista" tabindex="0">` + (linhas.length ? `<table><tr>${colunas.map(c => `<th>${c}</th>`).join("")}</tr>${linhas.map(l => `<tr>${l.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>` : `<p>${vazio}</p>`) + "</div>";
+  $(".grafs").append(s);
+}
+const ins = cd => D.insights.find(i => i.cd === cd), ONDE = {prazo: 1, preco: 2, demanda: 3, compradores: 4, interrupcoes: 5, repetidas: 5};
+const ABAS = [
+  ["Insights", () => ({
+    frase: `O que os dados mostram agora e o que fazer. Atualizado em ${quando(D.resumo.referencia)}.`, cartoes: [],
+    graf() { $(".grafs").classList.add("ins"); for (const i of D.insights) { const b = document.createElement("button"); b.type = "button"; b.title = i.importa + "\nLimite: " + i.limite;
+      b.innerHTML = `<small>${esc(i.tema)}</small><strong>${esc(i.destaque)}</strong><b>${esc(i.titulo)}</b><span><em>O que fazer:</em> ${esc(i.fazer)}</span>`; b.onclick = () => { aba = ONDE[i.cd]; desenhar(); }; $(".grafs").append(b); } }})],
+  ["Oportunidades", c => { const a = c.ls.filter(aberta), s = a.filter(l => l.fim <= dias(-7)), m = c.mun.filter(aberta); return {
+    frase: a.length ? `${c.nome}: ${num(a.length)} ${a.length > 1 ? "disputas aceitam" : "disputa aceita"} proposta e ${a.length > 1 ? "somam" : "vale"} ${reais(soma(a))}.` : `${c.nome}: nenhuma disputa aberta agora.`,
+    acao: s.length ? `priorize ${s.length > 1 ? "as " + num(s.length) + " que encerram" : "a que encerra"} em até 7 dias e abra o edital pelo nome do órgão.` : a.length ? "nenhuma encerra em 7 dias; há tempo para preparar a documentação." : "troque a categoria ou o município.",
+    cartoes: [["Disputas abertas", num(a.length), reais(soma(a))], ["Encerram em 7 dias", num(s.length), reais(soma(s))], ["Valor mediano", a.length ? reais(mediana(a.filter(l => l.vl_estimado_brl).map(l => l.vl_estimado_brl))) : "sem dados", "por disputa aberta"], ["Órgãos comprando", num(new Set(a.map(l => l.nm_orgao)).size), "com disputa aberta"]],
+    graf() { tabela("Próximas a encerrar, por valor", ["Órgão", "Estimado", "Encerra"], (s.length ? s : a).slice().sort((x, y) => (y.vl_estimado_brl || 0) - (x.vl_estimado_brl || 0)).slice(0, 9).map(l => [`<a href="${link(l.id_compra_pk)}" target="_blank" rel="noopener">${esc(cortar(l.nm_orgao, 46))}</a>`, reais(l.vl_estimado_brl), quando(l.ts_fim_proposta)]), "Nenhuma disputa aberta com esses filtros.");
+      barras("Disputas abertas por categoria", maiores(CATS.map(n => ({id: n, nome: n, v: m.filter(l => l.nm_categoria === n).length})), 11), num); }}; }],
+  ["Preço", c => { const r = comResultado(c.ls), med = mediana(r.map(queda)), cat = agrupar(comResultado(c.mun), "nm_categoria").filter(([, l]) => l.length >= MIN).map(([n, l]) => ({id: n, nome: n, v: mediana(l.map(queda))}));
+    const fx = FAIXAS.map(([nome, a, b]) => { const l = r.filter(x => x.vl_estimado_brl > a && x.vl_estimado_brl <= b); return {nome, n: l.length, v: mediana(l.map(queda))}; }).filter(x => x.n >= MIN); return {
+    frase: r.length >= MIN ? `${c.nome}: metade das disputas fecha pelo menos ${pct(med)} abaixo do valor estimado.` : `${c.nome}: ainda há poucos resultados para medir a queda de preço.`,
+    acao: r.length >= MIN ? `antes de entrar, teste se a sua margem aguenta um preço ${pct(med)} menor que o estimado.` : "use a referência da categoria no estado inteiro.",
+    cartoes: [["Queda mediana", r.length >= MIN ? pct(med) : "sem dados", "do estimado ao contratado"], ["Disputas com resultado", num(r.length), "de " + num(c.ls.length)], ["Quedas acima de 40%", r.length >= MIN ? pct(r.filter(l => queda(l) > .4).length / r.length) : "sem dados", "das disputas com resultado"], ["Fecharam no estimado", r.length >= MIN ? pct(r.filter(l => queda(l) < .01).length / r.length) : "sem dados", "queda menor que 1%"]],
+    graf() { cat.length ? barras("Queda mediana por categoria", maiores(cat, 11), pct) : tabela("Queda mediana por categoria", [], [], "Poucos resultados com esses filtros."); fx.length ? barras("Queda mediana por valor da disputa", fx, pct, false) : tabela("Queda mediana por valor da disputa", [], [], "Poucos resultados com esses filtros."); }}; }],
+  ["Demanda", c => { const em = (ls, a, b) => ls.filter(l => l.pub < dias(a) && l.pub >= dias(b)).length, q = em(c.ls, 0, 30), ant = em(c.ls, 30, 120) / 3, v = ant ? q / ant - 1 : 0; return {
+    frase: ant >= MIN ? `${c.nome}: ${num(q)} disputas nos últimos 30 dias, ${pct(Math.abs(v))} ${v < 0 ? "abaixo" : "acima"} do ritmo dos três meses anteriores.` : `${c.nome}: poucas disputas para medir tendência.`,
+    acao: ant < MIN ? "amplie o filtro para ver a tendência." : v < -.1 ? "use a queda para preparar documentos e preços do próximo ciclo." : v > .1 ? "reforce a busca de editais enquanto o ritmo está alto." : "mantenha o ritmo atual de busca.",
+    cartoes: [["Últimos 30 dias", num(q), "disputas publicadas"], ["Média anterior", num(ant), "a cada 30 dias"], ["Variação", (v > 0 ? "+" : "") + pct(v), "contra os 3 meses anteriores"], ["Desde julho", num(c.ls.length), reais(soma(c.ls))]],
+    graf() { const ms = [...new Set(D.disputas.map(l => l.dt_publicacao.slice(0, 7)))].slice(-12);
+      colunas("Disputas publicadas por mês", [{nome: "Disputas", cor: ROXO, dados: ms.map(m => [MES[+m.slice(5) - 1] + "/" + m.slice(2, 4), c.ls.filter(l => l.dt_publicacao.startsWith(m)).length])}], num);
+      barras("Disputas nos últimos 30 dias, por categoria", maiores(CATS.map(n => ({id: n, nome: n, v: em(c.mun.filter(l => l.nm_categoria === n), 0, 30)})), 11), num); }}; }],
+  ["Compradores", c => { const r = c.ls.filter(l => l.pub >= dias(90)), g = agrupar(r, "nm_orgao").map(([n, l]) => ({nome: cortar(n, 34), inteiro: n, v: l.length, r: soma(l)})), t = maiores(g.slice(), 10), p = t.reduce((s, x) => s + x.v, 0) / (r.length || 1); return {
+    frase: t.length ? `${c.nome}: ${t[0].inteiro} é quem mais abre disputas, com ${num(t[0].v)} em 90 dias.` : `${c.nome}: nenhuma disputa nos últimos 90 dias.`,
+    acao: t.length ? `mantenha o cadastro em dia ${t.length > 1 ? "nestes " + t.length + " órgãos, que abriram " + pct(p) + " das disputas" : "neste órgão"}.` : "amplie o filtro para encontrar compradores.",
+    cartoes: [["Órgãos ativos", num(g.length), "nos últimos 90 dias"], ["Disputas", num(r.length), reais(soma(r))], ["Parte dos 10 maiores", t.length ? pct(p) : "sem dados", "das disputas"], ["Municípios", num(new Set(r.map(l => l.nm_municipio)).size), "com disputa em 90 dias"]],
+    graf() { t.length ? barras("Órgãos com mais disputas", t, num, false) : tabela("Órgãos com mais disputas", [], [], "Nenhum órgão com esses filtros.");
+      tabela("Maiores valores em 90 dias", ["Órgão", "Disputas", "Estimado"], g.sort((a, b) => b.r - a.r).slice(0, 9).map(x => [esc(cortar(x.inteiro, 46)), num(x.v), reais(x.r)]), "Nenhum órgão com esses filtros."); }}; }],
+  ["Pipeline", () => { const t = D.repetidas.reduce((s, l) => s + l.vl_repetido_brl, 0), n = D.repetidas.reduce((s, l) => s + l.qt_compra_repetida, 0), r = D.resumo; return {
+    frase: `Sem tratamento, o total estaria inflado em ${reais(t)}: ${num(n)} compras aparecem duas vezes na origem.`,
+    acao: "compare órgão, processo e valor antes de somar dados do portal. O pipeline já faz isso.",
+    cartoes: [["Compras válidas", num(r.total), "desde julho de 2026"], ["Última execução", quando(r.referencia), "roda a cada 6 horas"], ["Novas e alteradas", num(r.novas) + " e " + num(r.alteradas), "na última execução"], ["Testes de qualidade", Object.values(r.testes).filter(x => !x).length + " de " + Object.keys(r.testes).length, "aprovados"]],
+    graf() { barras("Valor repetido por município, em R$ milhões", D.repetidas.slice(0, 10).map(l => ({nome: l.nm_municipio, v: l.vl_repetido_brl / 1e6})), v => num(v, 1), false);
+      tabela("Últimas execuções (horário de Brasília)", ["Quando", "Lidas", "Novas", "Alteradas"], D.execucoes.map(l => [quando(new Date(new Date(l.ts_execucao_utc + "Z") - 108e5).toISOString()), num(l.qt_compra_lida), num(l.qt_compra_nova), num(l.qt_compra_alterada)]), ""); }}; }]];
+
+function desenhar() {
+  const cat = $("#area").value, m = $("#mun").value, mun = D.disputas.filter(l => !m || l.nm_municipio === m), ls = mun.filter(l => !cat || l.nm_categoria === cat);
+  const nome = [cat, m].filter(Boolean).join(", ") || "Espírito Santo", p = ABAS[aba][1]({ls, mun, nome}), geral = aba === 0 || aba === ABAS.length - 1;
+  $(".filtros").hidden = geral; $(".grafs").classList.remove("ins"); // insights e pipeline tratam do estado inteiro
+  $("#acao").hidden = !p.acao; $("#acao").innerHTML = p.acao ? "<b>O que fazer:</b> " + p.acao : "";
+  $("#fonte").textContent = ["Fonte: PNCP, dados oficiais desde julho de 2026. Clique em um insight para ver a evidência. Passe o mouse para ver os limites.", "O valor é o estimado pelo órgão. Em registro de preços, é um teto, não uma compra garantida. Confira sempre o edital. Fonte: PNCP.",
+    "Itens sem vencedor também reduzem o valor contratado, então parte da queda pode não ser desconto. Categorias com menos de 10 resultados não aparecem. Fonte: PNCP.", "O último mês pode estar incompleto. O histórico começa em julho de 2026 e ainda não separa mudança real de efeito de fim de ano. Fonte: PNCP.",
+    "Mede a quantidade de disputas, não a chance de ganhar. O município é o do órgão comprador. Fonte: PNCP.", "Repetida: mesmo órgão, processo e valor, publicada por dois sistemas diferentes. Fonte: PNCP."][aba];
+  mostrar({...p, contexto: geral ? "Para empresas que vendem ao governo" : `${nome}: pregões e concorrências`});
+}
+fetch("dados.json").then(r => { if (!r.ok) throw r.status; return r.json(); }).then(d => {
+  D = {...d, disputas: abrir(d.disputas), repetidas: abrir(d.repetidas), execucoes: abrir(d.execucoes)};
+  AGORA = new Date(); const ref = new Date(d.resumo.referencia + "-03:00"); if (AGORA < ref) AGORA = ref;
+  for (const l of D.disputas) { l.fim = l.ts_fim_proposta ? new Date(l.ts_fim_proposta + "-03:00") : 0; l.pub = new Date(l.dt_publicacao + "T00:00-03:00"); }
+  CATS = [...new Set(D.disputas.map(l => l.nm_categoria))].sort((a, b) => a.localeCompare(b));
+  CATS.forEach(n => $("#area").add(new Option(n, n))); [...new Set(D.disputas.map(l => l.nm_municipio))].sort((a, b) => a.localeCompare(b)).forEach(n => $("#mun").add(new Option(n, n)));
+  iniciar(ABAS);
+}).catch(semDados);
+</script>
+</body>
+</html>
